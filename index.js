@@ -130,4 +130,43 @@ async function membershipEvent(member,event){
 bot.on('guildMemberAdd',m=>membershipEvent(m,'rejoined').catch(console.error));
 bot.on('guildMemberRemove',m=>membershipEvent(m,'departed').catch(console.error));
 bot.on('guildBanAdd',async ban=>{try{if(ban.guild.id!==C.guild||!await get(ban.user.id))return;await db.query("INSERT INTO security_flags(discord_id,flag_type,reason,issued_by,status) VALUES($1,'Community Ban',$2,'system','historical')",[ban.user.id,ban.reason||'Discord ban recorded']);}catch(e){console.error(e);}});
+const FAQ_CHANNEL='1581516670978228384';
+const faqSections=[
+['Frequently Asked Questions','Welcome to East Coast Reality. This channel provides official information for prospective, current and returning members. Please review the information below before beginning recruitment.'],
+['Community Eligibility Requirements','Before beginning recruitment, please ensure you meet our minimum membership standards.\n\n• Be 16 years of age or older.\n• Demonstrate maturity, professionalism and respect.\n• Have a functional microphone and headset.\n• Communicate effectively in English.\n• Own a legitimate PC copy of Grand Theft Auto V.\n• Acknowledge and comply with community policies.\n• Complete all required recruitment and onboarding procedures.\n\nApplicants who do not meet these requirements may be denied membership.'],
+['Available Departments','East Coast Reality currently operates the following departments:\n\n**San Andreas State Police (SASP)**\nStatewide law enforcement, highway enforcement and public safety operations.\n\n**Municipal Police Department (MPD)**\nMunicipal law enforcement, local patrol operations and community policing.\n\nProspective members must select their primary department during registration.'],
+['Getting Started',`Navigate to <#${C.join}> and complete your registration through ECR Central. Upon registration, you will receive the appropriate recruit roles. Department personnel will assist you with your interview and remaining onboarding requirements.`],
+['Community Identification (CID)','Every registered individual receives a unique, permanent Community ID associated with their personnel profile across East Coast Reality assets. Your CID remains assigned to you even if you leave the community. Returning members must retain their original CID.'],
+['Returning to the Community','Former members wishing to return must reapply through recruitment. Individuals who resigned in good standing may be considered for reinstatement based on their previous membership and current department requirements.\n\nIndividuals who were terminated or departed without proper notice may be subject to additional administrative review or denied reentry. All returning members must retain their original CID.'],
+['Disciplinary Action Appeals','Members may appeal any disciplinary action, including documented coaching, by completing an **Internal Affairs Appeal Form**. Following review, Community Internal Affairs may uphold, amend or overturn the action. Disciplinary actions remain in effect unless otherwise directed by Community Internal Affairs.'],
+['Community Ban Appeals','Individuals wishing to appeal a community ban must complete an **Internal Affairs Appeal Form**. All community bans are reviewed by Community Internal Affairs. Appeals are considered individually and submission does not guarantee reinstatement.'],
+['Community Assistance','For recruitment assistance, general inquiries or technical issues, please utilize the appropriate community support channels. Department-related matters should follow the established chain of command. Please allow personnel sufficient time to respond.']
+];
+let faqBusy=false;
+async function publishFAQ(guild){
+ if(faqBusy)throw Error('FAQ update already in progress.');
+ faqBusy=true;
+ try{
+ const channel=await guild.channels.fetch(FAQ_CHANNEL);
+ if(!channel||channel.guild.id!==C.guild||!channel.isTextBased()||!channel.messages)throw Error('FAQ channel unavailable.');
+ const logo=guild.iconURL({size:256})||bot.user.displayAvatarURL();
+ for(let n=0;n<faqSections.length;n++){
+ const [title,description]=faqSections[n];
+ const e=new EmbedBuilder().setColor(0x245b91).setTitle(title).setDescription(description).setFooter({text:'East Coast Reality | Official Community FAQ',iconURL:logo});
+ if(n===0)e.setAuthor({name:'East Coast Reality',iconURL:logo}).setThumbnail(logo);
+ const key='faq_message_'+n;
+ const old=(await db.query('SELECT value FROM settings WHERE key=$1',[key])).rows[0];
+ let msg;
+ if(old){try{msg=await channel.messages.fetch(old.value);}catch(err){if(err.code!==10008)throw err;}}
+ const payload={embeds:[e],allowedMentions:{parse:[]}};
+ if(msg){if(msg.author.id!==bot.user.id)throw Error('Stored FAQ message is not owned by bot.');await msg.edit(payload);}
+ else {msg=await channel.send(payload);await db.query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value',[key,msg.id]);}
+ }
+ }finally{faqBusy=false;}
+}
+bot.on('messageCreate',async m=>{
+ if(m.guildId!==C.guild||m.author.bot||m.content.trim().toLowerCase()!=='.faq')return;
+ try{const member=await m.guild.members.fetch({user:m.author.id,force:true});if(!member.roles.cache.has(staffRoles[2]))return await m.reply(notice('FAQ','This command is available to Leadership only.'));await publishFAQ(m.guild);await m.reply(notice('FAQ Updated',`Published all FAQ sections in <#${FAQ_CHANNEL}>.`));}catch(err){console.error('FAQ update failed',err);await m.reply(notice('FAQ','Unable to finish publishing. Check bot permissions and retry.')).catch(console.error);}
+});
+
 bot.login(process.env.DISCORD_TOKEN);
