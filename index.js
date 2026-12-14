@@ -5,7 +5,7 @@ const C={guild:'1562664993759957013',join:'1581484242314199163',logs:'1581495864
 const names={SASP:'San Andreas State Police',MPD:'Municipal Police',CIV:'San Andreas Civilians'};
 if(!process.env.DISCORD_TOKEN||!process.env.DATABASE_URL) throw Error('Set DISCORD_TOKEN and DATABASE_URL');
 const db=new Pool({connectionString:process.env.DATABASE_URL});
-const bot=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildMembers,GatewayIntentBits.GuildMessages,GatewayIntentBits.MessageContent]});
+const bot=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildModeration,GatewayIntentBits.GuildMembers,GatewayIntentBits.GuildMessages,GatewayIntentBits.MessageContent]});
 const staffRoles=['1581484196470194286','1581484195157377166','1581484191495880814'];
 const embed=(title,description,section='')=>{const e=new EmbedBuilder().setColor(0x008cff).setFooter({text:'East Coast Reality | Powered by ECR Development',iconURL:bot.user.displayAvatarURL()});if(section)e.setAuthor({name:section});if(title)e.setTitle(title);if(description)e.setDescription(description);return e;};
 const safe=v=>String(v??'Not assigned').replace(/[\r\n`]/g,' ').slice(0,200);
