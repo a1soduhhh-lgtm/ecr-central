@@ -51,7 +51,7 @@ async function administrativeRecords(i){
 }
 const button=(id,label,style=ButtonStyle.Primary)=>new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
 const row=(...buttons)=>new ActionRowBuilder().addComponents(...buttons);
-const start=row(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Begin Recruitment').setURL('https://eastcoasthq.com/register'),new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Verify Existing Membership').setURL('https://eastcoasthq.com/register'),new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Eligibility & FAQ').setURL(`https://discord.com/channels/${C.guild}/1581516670978228384`));
+const start=row(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Begin Recruitment').setURL('https://eastcoasthq.com/register/?mode=recruit'),new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Verify Existing Membership').setURL('https://eastcoasthq.com/register/?mode=verify'),new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Eligibility & FAQ').setURL(`https://discord.com/channels/${C.guild}/1581516670978228384`));
 const privateReply=(i,p)=>i.reply({...p,flags:MessageFlags.Ephemeral});
 const get=async id=>(await db.query('SELECT * FROM personnel WHERE discord_id=$1',[id])).rows[0];
 const staff=m=>staffRoles.some(r=>m?.roles?.cache?.has(r));
@@ -175,5 +175,5 @@ bot.on('messageCreate',async m=>{
  try{const member=await m.guild.members.fetch({user:m.author.id,force:true});if(!member.roles.cache.has(staffRoles[2]))return await m.reply(notice('FAQ','This command is available to Leadership only.'));await publishFAQ(m.guild);await m.reply(notice('FAQ Updated',`Published all FAQ sections in <#${FAQ_CHANNEL}>.`));}catch(err){console.error('FAQ update failed',err);await m.reply(notice('FAQ','Unable to finish publishing. Check bot permissions and retry.')).catch(console.error);}
 });
 
-bot.on('messageCreate',async m=>{if(m.guildId!==C.guild||m.author.bot||m.content.trim().toLowerCase()!=='.verify')return;await m.reply(notice('Membership Verification','Verify your existing membership at https://eastcoasthq.com/register. Your existing roles and CID will remain unchanged.')).catch(console.error);});
+bot.on('messageCreate',async m=>{if(m.guildId!==C.guild||m.author.bot||m.content.trim().toLowerCase()!=='.verify')return;await m.reply(notice('Membership Verification','Verify your existing membership at https://eastcoasthq.com/register/?mode=verify . Your existing roles and CID will remain unchanged.')).catch(console.error);});
 bot.login(process.env.DISCORD_TOKEN);
