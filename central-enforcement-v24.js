@@ -4,11 +4,7 @@ const {ROLE,authorize,createService,init,error}=require('./enforcement-v24');
 module.exports=async(bot,db,C)=>{
  await init(db);
  const channel=process.env.STAFF_COMMAND_CHANNEL_ID||'1581813010090172589';
- const discord=async(path,opts={})=>{
-  const res=await fetch('https://discord.com/api/v10'+path,{...opts,headers:{Authorization:'Bot '+process.env.DISCORD_TOKEN,...opts.headers}});
-  if(!res.ok){const d=await res.json().catch(()=>({}));console.error('Enforcement Discord API',opts.method||'GET',res.status,d.code);throw error(res.status===404?404:503,'Discord rejected the operation ('+res.status+'). Check bot permissions and role hierarchy.');}
-  return res.status===204?null:res.json();
- };
+ const discord=require('./discord-rest').createDiscord({token:process.env.DISCORD_TOKEN});
  const service=createService({db,discord,guild:C.guild,env:{...process.env,PUBLIC_URL:process.env.PUBLIC_URL||'https://eastcoasthq.com'}});
  const payload=(title,text,success=false)=>({embeds:[new EmbedBuilder().setColor(success?0x397d66:0x45698e).setAuthor({name:'East Coast Reality · Community Operations',iconURL:bot.user.displayAvatarURL()}).setTitle(title).setDescription(String(text).slice(0,3900)).setTimestamp().setFooter({text:'ECR Central | Enforcement'})],allowedMentions:{parse:[],repliedUser:false}});
  const fresh=async(g,id)=>g.members.fetch({user:id,force:true});
@@ -29,7 +25,7 @@ module.exports=async(bot,db,C)=>{
    const p=await lookup(target);
    if(cmd==='unmute'){const a=(await db.query("SELECT id FROM ecr_actions WHERE discord_id=$1 AND kind='restriction' AND status IN ('active','referred') ORDER BY id DESC LIMIT 1",[p.discord_id])).rows[0];if(!a)throw error(404,'No active restriction found.');await service.resolve({id:a.id,actor:m.author.id,reason:why,source:'Discord'});return m.reply(payload('Restriction released','CID '+p.id+' · RST-'+a.id+'\nEligible roles restored. Recorded in HQ.',true));}
    const a=await service.create({kind,cid:p.id,confirmDiscordId:p.discord_id,actor:m.author.id,reason:why,source:'Discord'});
-   await m.reply(payload(({restriction:'Restriction applied',ban:'Community ban recorded',unban:'Community unban recorded'})[kind],'CID '+p.id+' · Record '+a.id+'\n'+(a.channel?'Private review channel: <#'+a.channel+'>\n':'')+'Recorded in HQ and queued for audit logging.',true));
+   await m.reply(payload(({restriction:'Restriction applied',ban:'Community ban recorded',unban:'Community unban recorded'})[kind],'CID '+p.id+' · '+require('./operator-controls').reference(kind,a.id)+'\n'+(a.channel?'Private review channel: <#'+a.channel+'>\n':'')+'Recorded in HQ and queued for audit logging.',true));
   }catch(e){if(!e.publicMessage)console.error('ECR enforcement',e.code||e.message);await m.reply(payload('Action not completed',message(e))).catch(()=>{});}
  });
  bot.on('interactionCreate',async i=>{
