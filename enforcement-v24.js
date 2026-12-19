@@ -1,4 +1,5 @@
 'use strict';
+const controls=require('./operator-controls');
 // Shared enforcement service. Identical module is used by the portal and Central bot.
 const ROLE=Object.freeze({lead:'1581484191495880814',admin:'1581484195157377166',staff:'1581484196470194286',command:'1581484199591022712',deptia:'1581528740834578592',fto:'1581528920283414638',restricted:'1581816611763916800'});
 const RESTRICT_CATEGORY='1581484237385900204';
@@ -41,7 +42,7 @@ function checkTarget({m,roles,botRoles,owner,target,botId,actor,kind,extraProtec
  }
  return {byId,highest};
 }
-async function init(db){await db.query(`CREATE TABLE IF NOT EXISTS portal_limits(actor text NOT NULL,bucket text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()); ALTER TABLE disciplinary_actions ADD COLUMN IF NOT EXISTS scope text DEFAULT 'community'; CREATE INDEX IF NOT EXISTS portal_limits_actor_bucket_time ON portal_limits(actor,bucket,created_at DESC);`);}
+async function init(db){await controls.init(db);await db.query(`CREATE TABLE IF NOT EXISTS portal_limits(actor text NOT NULL,bucket text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()); ALTER TABLE disciplinary_actions ADD COLUMN IF NOT EXISTS scope text DEFAULT 'community'; CREATE INDEX IF NOT EXISTS portal_limits_actor_bucket_time ON portal_limits(actor,bucket,created_at DESC);`);}
 function createService({db,discord,guild,env=process.env}){
  const origin=new URL(env.PUBLIC_URL||'https://eastcoasthq.com').origin,category=env.RESTRICTION_CATEGORY_ID||RESTRICT_CATEGORY;
  const path=id=>'/guilds/'+guild+'/members/'+id;
@@ -58,12 +59,7 @@ function createService({db,discord,guild,env=process.env}){
  async function roleContext(target,actor,kind){const [m,all,server,bot]=await Promise.all([getTarget(target),discord('/guilds/'+guild+'/roles'),discord('/guilds/'+guild),discord('/users/@me')]);const bm=await discord(path(bot.id));
   return {m,botId:bot.id,...checkTarget({m,roles:all,botRoles:bm.roles,owner:server.owner_id,target,botId:bot.id,actor,kind,extraProtected:env.FTA_ROLE_ID?[env.FTA_ROLE_ID]:[]})};
  }
- async function reserve(c,actor){await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[actor+':enforcement-v24']);
-  const n=(await c.query("SELECT count(*)::int n FROM portal_limits WHERE actor=$1 AND bucket='enforcement-v24' AND created_at>now()-interval '1 hour'",[actor])).rows[0].n;
-  if(n>=3)throw error(429,'You have reached the combined limit of 3 bans/restrictions per rolling hour. Wait for an earlier action to expire.');
-  await c.query("INSERT INTO portal_limits(actor,bucket) VALUES($1,'enforcement-v24')",[actor]);
- }
- const detail=(kind,id,p,actor,reason,source)=>[kind+' · '+(kind.includes('Restriction')?'RST-':'ACT-')+id,'Personnel: '+clip(p.name,100)+' · CID '+p.id,'Discord: '+p.discord_id,'Operator: '+actor+' · '+source,'Reason: '+clip(reason,1400)].join('\n');
+ const detail=(kind,id,p,actor,reason,source)=>[kind+' · '+(kind.includes('Restriction')?'RST-':kind==='Community ban'?'BAN-':kind==='Community unban'?'UNBAN-':'ACT-')+id,'Personnel: '+clip(p.name,100)+' · CID '+p.id,'Discord: '+p.discord_id,'Operator: '+actor+' · '+source,'Reason: '+clip(reason,1400)].join('\n');
  async function create({kind,cid,confirmDiscordId,actor,reason,source='Portal'}){
   if(!['restriction','ban','unban'].includes(kind))throw error(400,'Invalid enforcement action.');
   const why=String(reason||'').trim();if(!why||why.length>4000)throw error(400,'A reason of 1–4000 characters is required.');
@@ -83,9 +79,8 @@ function createService({db,discord,guild,env=process.env}){
     const ch=await discord('/channels/'+category);if(ch.type!==4||ch.guild_id!==guild)throw error(503,'Restriction category is missing or invalid. Configure RESTRICTION_CATEGORY_ID.');
    }
    const snap={personnel:fresh,roles:context.m?.roles||[],removed_roles:context.removed||[],source};
-   let a;
+   let a;await controls.reserve(db,{actor,roles:actorLive.roles,kind,subject:p.id,source});
    await c.query('BEGIN');try{
-    if(kind==='restriction'||kind==='ban')await reserve(c,actor);
     a=(await c.query('INSERT INTO ecr_actions(discord_id,kind,actor,reason,snapshot) VALUES($1,$2,$3,$4,$5) RETURNING id',[p.discord_id,kind,actor,why,JSON.stringify(snap)])).rows[0];
     await c.query('COMMIT');
    }catch(e){await c.query('ROLLBACK');throw e;}
@@ -110,7 +105,7 @@ function createService({db,discord,guild,env=process.env}){
      await c.query("UPDATE ecr_actions SET status='released' WHERE discord_id=$1 AND kind='ban' AND status IN ('active','completed')",[p.discord_id]);
     }
     await c.query("UPDATE ecr_actions SET status='completed' WHERE id=$1",[a.id]);
-    await log(c,'security',detail(kind==='ban'?'Community ban':'Community unban',a.id,p,actor,why,source));
+    await log(c,'security',detail(kind==='ban'?'Community ban':'Community unban',a.id,p,actor,why,source));await controls.notify(c,{kind,id:a.id,discordId:p.discord_id,title:kind==='ban'?'Community ban recorded':'Community ban lifted',summary:'CID '+p.id+' · Retain this record reference. An unban does not restore membership.'});
     return {id:a.id,status:'completed'};
    }catch(e){await c.query("UPDATE ecr_actions SET status='repair' WHERE id=$1",[a.id]);await log(c,'security',detail('Enforcement needs repair',a.id,p,actor,'Check Discord action state before retrying; '+(e.publicMessage||'operation failed'),source));throw error(e.status||503,(e.publicMessage||'Discord rejected an action. Check role hierarchy and bot permissions.')+' Record '+a.id+' requires repair.');}
   });
@@ -130,7 +125,7 @@ function createService({db,discord,guild,env=process.env}){
    if(!context.m)throw error(409,'Member is not in the server. Contact Leadership to resolve the record.');
    if(action==='refer'){
     if(x.status!=='active')throw error(409,'Already referred.');
-    await call('/channels/'+ch,'PATCH',{permission_overwrites:overwrites({guild,subject:x.discord_id,actor,bot:context.botId,refer:true})});
+    await controls.reserve(db,{actor,roles:live.roles,kind:'restriction_referral',subject:p.id,source});await call('/channels/'+ch,'PATCH',{permission_overwrites:overwrites({guild,subject:x.discord_id,actor,bot:context.botId,refer:true})});
     await c.query("UPDATE ecr_actions SET status='referred' WHERE id=$1",[id]);await log(c,'enforcement',detail('Restriction referred',id,p,actor,why,source));return{ok:true,status:'referred'};
    }
    const oldRoles=x.snapshot.removed_roles||x.snapshot.roles||[];
@@ -138,10 +133,11 @@ function createService({db,discord,guild,env=process.env}){
    const desired=oldRoles.filter(r=>!context.byId.get(r)?.managed&&r!==guild&&r!==ROLE.restricted&&!protectedIds.includes(r)&&r!==env.FTA_ROLE_ID);
    const skipped=desired.filter(r=>!possible(context.byId.get(r),context.highest)||(BigInt(context.byId.get(r)?.permissions||'0')&bits.ADMIN)!==0n);
    if(skipped.length)throw error(409,'Original roles changed or are no longer manageable. Leadership must review before release.');
+   await controls.reserve(db,{actor,roles:live.roles,kind:'restriction_release',subject:p.id,source});
    await c.query("UPDATE ecr_actions SET status='releasing' WHERE id=$1",[id]);
    try{
     await call(path(x.discord_id),'PATCH',{roles:[...new Set([...context.m.roles.filter(r=>r!==ROLE.restricted),...desired])]});
-    if(coaching)await c.query("INSERT INTO disciplinary_actions(discord_id,action_type,reason,issued_by,status,scope) VALUES($1,'Verbal Coaching',$2,$3,'active','community')",[x.discord_id,why,actor]);
+    if(coaching){const da=(await c.query("INSERT INTO disciplinary_actions(discord_id,action_type,reason,issued_by,status,scope) VALUES($1,'Verbal Coaching',$2,$3,'active','community') RETURNING id",[x.discord_id,why,actor])).rows[0];if(da)await controls.notify(c,{kind:'da',id:da.id,discordId:x.discord_id,title:'Verbal coaching recorded',summary:'CID '+p.id+' · Retain this reference.'});}
     await c.query("UPDATE ecr_actions SET status='released',snapshot=snapshot||$2::jsonb WHERE id=$1",[id,JSON.stringify({released_by:actor,release_reason:why,released_at:new Date().toISOString()})]);
     await log(c,'enforcement',detail('Restriction released',id,p,actor,why,source));
    }catch(e){await c.query("UPDATE ecr_actions SET status='repair' WHERE id=$1",[id]);await log(c,'security',detail('Restriction release needs repair',id,p,actor,'Verify restored roles before retrying.',source));throw error(e.status||503,(e.publicMessage||'Release failed. Verify Discord role permissions.')+' Record '+id+' requires repair.');}
